@@ -33,3 +33,36 @@ match_query = f"""
 result = duckdb.sql(match_query).fetchall()
 print("Accounts used:", result[0][0])
 print("Accounts matched:", result[0][1])
+
+# 4. Look for missing values in every column
+print("\nMissing values:")
+for column in columns:
+    name = column[0]
+    missing = duckdb.sql(
+        f"""SELECT count(*) FROM '{TRANSACTIONS}' WHERE "{name}" IS NULL"""
+    ).fetchall()
+    print(name, "->", missing[0][0])
+
+# 5. Look for rows that are exactly the same
+duplicate_query = f"""
+    SELECT count(*) AS repeated_groups, sum(copies - 1) AS extra_rows
+    FROM (
+        SELECT *, count(*) AS copies
+        FROM '{TRANSACTIONS}'
+        GROUP BY ALL
+        HAVING count(*) > 1
+    )
+"""
+result = duckdb.sql(duplicate_query).fetchall()
+print("\nRepeated groups:", result[0][0])
+print("Extra rows:", result[0][1])
+
+# 6. Count transactions where the sender and receiver are the same account
+self_query = f"""
+    SELECT count(*)
+    FROM '{TRANSACTIONS}'
+    WHERE "From Bank" = "To Bank"
+        AND "Account" = "Account_1"
+"""
+result = duckdb.sql(self_query).fetchall()
+print("\nSame sender and receiver:", result[0][0])
