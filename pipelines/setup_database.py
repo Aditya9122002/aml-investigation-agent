@@ -37,7 +37,8 @@ def role_url(admin_url: str, role: str, password: str) -> str:
     """Swap the login in the admin URL. Supabase usernames look like postgres.PROJECT."""
     parts = urlsplit(admin_url)
     _, dot, project = (parts.username or "").partition(".")
-    host = parts.hostname + (f":{parts.port}" if parts.port else "")
+    # Can be empty: a local database on Linux uses a socket file, given as ?host=/path.
+    host = parts.netloc.rpartition("@")[2]
     login = f"{quote(role + dot + project)}:{quote(password)}"
     return urlunsplit(parts._replace(netloc=f"{login}@{host}"))
 

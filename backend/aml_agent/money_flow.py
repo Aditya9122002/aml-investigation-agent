@@ -175,9 +175,9 @@ class Neo4jFlow:
         MATCH ARROW
         WHERE other.id <> $id
         WITH date(t.ts) AS day, count(DISTINCT other) AS counterparties, count(t) AS transfers,
-            sum(t.amount_usd) AS total_usd, collect(t) AS all
+            sum(t.amount_usd) AS total_usd, collect(t) AS that_day
         ORDER BY counterparties DESC, total_usd DESC, day LIMIT 1
-        UNWIND all AS t
+        UNWIND that_day AS t
         WITH day, counterparties, transfers, total_usd, t ORDER BY t.amount_usd DESC, t.txn_id
         RETURN day, counterparties, transfers, total_usd,
             collect(t.txn_id)[..$rows] AS txns

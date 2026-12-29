@@ -21,25 +21,28 @@ def load(driver: neo4j.Driver, conn: psycopg.Connection) -> None:
     with driver.session() as session:
         session.run("MATCH (a:Account) CALL (a) { DETACH DELETE a } IN TRANSACTIONS").consume()
     run("CREATE CONSTRAINT account_id IF NOT EXISTS FOR (a:Account) REQUIRE a.id IS UNIQUE")
-    with conn.cursor(name="accounts", row_factory=dict_row) as cursor:
-        cursor.execute("SELECT account_id AS id FROM bank.accounts")
-        while rows := cursor.fetchmany(BATCH):
-            run("UNWIND $rows AS r CREATE (:Account {id: r.id})", rows=rows)
-    with conn.cursor(name="transactions", row_factory=dict_row) as cursor:
-        cursor.execute(
-            """SELECT txn_id, ts, from_account, to_account, amount_usd::float AS amount_usd
-            FROM bank.transactions WHERE from_account <> to_account"""
-        )
-        done = 0
-        while rows := cursor.fetchmany(BATCH):
-            run(
-                """UNWIND $rows AS r
-                MATCH (a:Account {id: r.from_account}) MATCH (b:Account {id: r.to_account})
-                CREATE (a)-[:SENT {txn_id: r.txn_id, ts: r.ts, amount_usd: r.amount_usd}]->(b)""",
-                rows=rows,
+    # Reading in batches (a named cursor) only works inside a transaction.
+    with conn.transaction():
+        with conn.cursor(name="accounts", row_factory=dict_row) as cursor:
+            cursor.execute("SELECT account_id AS id FROM bank.accounts")
+            while rows := cursor.fetchmany(BATCH):
+                run("UNWIND $rows AS r CREATE (:Account {id: r.id})", rows=rows)
+        with conn.cursor(name="transactions", row_factory=dict_row) as cursor:
+            cursor.execute(
+                """SELECT txn_id, ts, from_account, to_account, amount_usd::float AS amount_usd
+                FROM bank.transactions WHERE from_account <> to_account"""
             )
-            done += len(rows)
-            print(f"  {done:,} transfers", end="\r")
+            done = 0
+            while rows := cursor.fetchmany(BATCH):
+                run(
+                    """UNWIND $rows AS r
+                    MATCH (a:Account {id: r.from_account}) MATCH (b:Account {id: r.to_account})
+                    CREATE (a)-[t:SENT]->(b)
+                    SET t = {txn_id: r.txn_id, ts: r.ts, amount_usd: r.amount_usd}""",
+                    rows=rows,
+                )
+                done += len(rows)
+                print(f"  {done:,} transfers", end="\r")
 
     graph = run("MATCH ()-[t:SENT]->() RETURN count(t), sum(t.amount_usd)").records[0]
     table = conn.execute(
