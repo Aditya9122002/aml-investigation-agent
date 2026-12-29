@@ -13,6 +13,17 @@ NOT_NUMBERS = re.compile(
     r"|\b\d{1,2}(?:st|nd|rd|th)?(?:\s*(?:-|to|and|–)\s*\d{1,2})? (?:Sep|September)(?: \d{4})?"
     r"|\b(?:Sep|September) \d{1,2}(?:, \d{4})?"
 )
+# Counts written as words must be checked too. "One" and "two" are left out, because phrases
+# such as "one day" and "two-way" are not counts.
+UNITS = "three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+UNITS = {w: n for n, w in enumerate((UNITS + " seventeen eighteen nineteen").split(), start=3)}
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+TENS = {word: 10 * n for n, word in enumerate(TENS, start=2)}
+SMALL = {"one": 1, "two": 2} | UNITS
+WORDS = re.compile(
+    rf"\b(?:({'|'.join(TENS)})(?:[- ]({'|'.join(SMALL)}))?|({'|'.join(UNITS)}))\b", re.IGNORECASE
+)
+RULE_WORDS = re.compile(r"\b(?:RBI|Reserve Bank|PMLA|KYC Directions?|Master Directions?)\b", re.I)
 
 
 class Base(BaseModel):
@@ -39,7 +50,12 @@ class Report(Base):
 
 def numbers_in(text: str) -> list[float]:
     text = NOT_NUMBERS.sub(" ", text)
-    return [float(match.replace(",", "")) for match in NUMBER.findall(text)]
+    digits = [float(match.replace(",", "")) for match in NUMBER.findall(text)]
+    words = [
+        float(UNITS[unit.lower()] if unit else TENS[ten.lower()] + SMALL.get(one.lower(), 0))
+        for ten, one, unit in WORDS.findall(text)
+    ]
+    return digits + words
 
 
 def _supported(number: float, known: list[float]) -> bool:
@@ -62,6 +78,10 @@ def check_finding(finding: Finding, evidence: dict) -> str | None:
     unknown = [c for c in finding.citations if c not in evidence]
     if unknown:
         return f"cites evidence that does not exist: {', '.join(unknown)}"
+    if RULE_WORDS.search(finding.claim) and not any(
+        evidence[c]["kind"] == "rule" for c in finding.citations
+    ):
+        return "mentions a regulation but does not cite a rule passage"
     cited = " ".join(json.dumps(evidence[c]["data"], default=str) for c in finding.citations)
     known = numbers_in(cited)
     # Citing five transactions also supports the count "five".
@@ -85,6 +105,15 @@ def check_report(report: Report, evidence: dict) -> list[str]:
     if not report.findings:
         problems.append("The report has no cited findings.")
     return problems
+
+
+def note_missing_rules(report: Report, evidence: dict) -> Report:
+    """Say so when no rule was found. The LLM forgets this, so the code does not ask it."""
+    has_rules = any(item["kind"] == "rule" for item in evidence.values())
+    if has_rules or any(RULE_WORDS.search(line) for line in report.missing_information):
+        return report
+    missing = [*report.missing_information, "No RBI rule passage was found for this case."]
+    return report.model_copy(update={"missing_information": missing})
 
 
 def remove_unsupported(report: Report, evidence: dict) -> tuple[Report, int]:

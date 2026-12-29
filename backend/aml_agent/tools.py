@@ -119,7 +119,8 @@ class ToolBox:
         profile = self._rows(
             """SELECT a.account_id, a.bank_name, a.has_full_history, c.name, c.entity_type,
                 c.industry, c.risk_rating, c.relationship_years,
-                c.expected_monthly_turnover_usd::float AS expected_monthly_turnover_usd,
+                c.expected_monthly_turnover_usd::float
+                    AS whole_customer_expected_monthly_turnover_usd,
                 (SELECT count(*) FROM bank.accounts o WHERE o.customer_id = c.customer_id)
                     AS accounts_of_this_customer
             FROM bank.accounts a JOIN bank.customers c USING (customer_id)
@@ -147,6 +148,11 @@ class ToolBox:
             {"id": account_id},
         )
         note = "Profile fields are synthetic. Totals cover 1-10 September 2022 only."
+        if (accounts := profile[0]["accounts_of_this_customer"]) > 1:
+            note += (
+                f" The expected turnover is for all {accounts} accounts of the customer together,"
+                " so do not compare it with this one account."
+            )
         if not profile[0]["has_full_history"]:
             note += " This account is outside the sample, so its history is incomplete."
         return self._file(

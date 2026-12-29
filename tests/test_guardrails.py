@@ -3,7 +3,15 @@
 import pytest
 from aml_agent.masking import Masker
 from aml_agent.money_flow import PostgresFlow
-from aml_agent.report import Finding, Report, check_finding, check_report, remove_unsupported
+from aml_agent.report import (
+    Finding,
+    Report,
+    check_finding,
+    check_report,
+    note_missing_rules,
+    numbers_in,
+    remove_unsupported,
+)
 from aml_agent.rules_search import search_rules
 from aml_agent.tools import ToolBox
 from conftest import GOOD_REPORT, HUB
@@ -82,6 +90,7 @@ EVIDENCE = {
     "GRAPH-1": {"kind": "graph", "data": {"hops": 3, "sent_as_percent_of_received": 99}},
     "TXN-0000007": {"kind": "transaction", "data": {"amount_usd": 5738987.96}},
     "TXN-0000123": {"kind": "transaction", "data": {"amount_usd": 9000.0}},
+    "RULE-TEST-P1-1": {"kind": "rule", "data": {"content": "TEST passage"}},
 }
 
 
@@ -97,6 +106,11 @@ EVIDENCE = {
         ("The money came back.", ["GRAPH-9"], False),
         # Interview question 4: one real transaction does not prove forty.
         ("It received money from 40 different accounts.", ["TXN-0000123"], False),
+        ("It received money from forty accounts.", ["TXN-0000123"], False),
+        ("It received money from twenty-five accounts.", ["TXN-0000123"], False),
+        ("The money came back after three hops, all in one day.", ["GRAPH-1"], True),
+        ("RBI rules require a report for this.", ["GRAPH-1"], False),
+        ("RBI rules require a report for this.", ["RULE-TEST-P1-1"], True),
     ],
 )
 def test_claims_need_matching_evidence(claim, citations, ok):
@@ -119,3 +133,14 @@ def test_unsupported_report_becomes_a_low_confidence_escalation():
     assert removed == 2 and fixed.findings == []
     assert (fixed.recommendation, fixed.confidence) == ("ESCALATE", "low")
     assert "77" not in fixed.summary
+
+
+def test_numbers_written_as_words_are_found():
+    assert numbers_in("seven accounts, forty-two transfers, 3 days") == [3, 7, 42]
+
+
+def test_report_always_says_when_no_rule_was_found():
+    report = Report.model_validate(GOOD_REPORT | {"missing_information": []})
+    without_rule = {k: v for k, v in EVIDENCE.items() if v["kind"] != "rule"}
+    assert "No RBI rule passage" in note_missing_rules(report, without_rule).missing_information[0]
+    assert note_missing_rules(report, EVIDENCE).missing_information == []

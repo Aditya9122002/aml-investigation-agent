@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from .llm import LLM, LLMError
 from .masking import Masker
-from .report import Report, check_report, remove_unsupported
+from .report import Report, check_report, note_missing_rules, remove_unsupported
 from .tools import ToolBox, tool_schemas
 
 MAX_STEPS = 6
@@ -48,6 +48,9 @@ Rules
 - Cite a rule only for what its passage says. If there is no rule passage, do not mention any
   rule, and list it under missing_information.
 - Put innocent explanations in reasons_to_close and suspicious ones in reasons_to_escalate.
+- A check that found nothing, such as no cycle or no pass-through, is a reason to close. Small
+  amounts are too. Give the human both sides, even when one side is stronger.
+- Name accounts one by one. Never write a range such as "ACC-002 to ACC-008".
 - Profile fields are synthetic. Do not treat them as strong evidence.
 - Recommend ESCALATE when the evidence shows a pattern with no reasonable business explanation.
   Recommend CLOSE when the activity fits ordinary business. The alert alone is not enough.
@@ -180,6 +183,7 @@ def build_graph(
             )
         except ValidationError as error:
             raise LLMError("The model returned a report in the wrong format") from error
+        report = note_missing_rules(report, state["evidence"])
         audit("report_written", {"recommendation": report.recommendation, "rewrite": rewrites})
         return {"report": report.model_dump(), "rewrites": rewrites}
 
