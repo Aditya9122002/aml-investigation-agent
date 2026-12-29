@@ -27,3 +27,57 @@ These shapes can also be innocent. A salary run is a fan-out.
 ### Why use a graph database?
 
 Following money through several accounts needs one join per hop in SQL, or a recursive query. In Cypher, a multi-hop path is one pattern.
+
+## Read-only tools and the agent loop (Phase 2)
+
+- **Agent loop:** the LLM asks for a tool, our code runs it, the result goes back, and this repeats until the LLM says DONE or reaches 6 rounds.
+- **Tool calling:** the LLM never runs anything. It returns a name and arguments, and our code decides whether to accept them.
+- **Least privilege:** the agent has its own database login that can only read. If our code had a bug, the database would still refuse.
+- See `backend/aml_agent/tools.py`.
+
+## The graph in practice (Phase 3)
+
+A cycle must also make sense in time: each transfer happens after the one before it. Without that check, unrelated payments look like a loop. See `backend/aml_agent/money_flow.py`, which has every question in both SQL and Cypher.
+
+## RAG (Phase 4)
+
+- **Chunk:** a short passage of the RBI document with its own ID and page number, so it can be cited.
+- **Embedding:** a list of numbers that stands for meaning. "Who do we tell about laundering?" lands near "report suspicious transactions" even with no shared words.
+- **Hybrid search:** search by meaning and by exact words, then merge the two lists. Exact words help with terms such as "PEP" or "KYC".
+- See `backend/aml_agent/rules_search.py`.
+
+## LangGraph (Phase 5)
+
+- **State:** one dictionary that every step reads and updates.
+- **Checkpoint:** the saved state. Ours is in PostgreSQL, so the server can restart while a case waits for a person.
+- **Interrupt:** pauses the graph until someone answers. The step runs again from its first line when it continues, so nothing before the interrupt may have a side effect.
+- See `backend/aml_agent/agent.py`.
+
+## Evals (Phase 6)
+
+- **Recall:** of the suspicious cases, how many did we escalate?
+- **Precision:** of the cases we escalated, how many were suspicious?
+- **Baseline:** the simplest method that could work. A result means little without one.
+- **Dev and test split:** tune on dev, report on test. Tuning on test is like seeing the exam first.
+- **95% range:** with few test cases the true rate could be quite different. The range says how different.
+
+## Guardrails and observability (Phase 7)
+
+- **Prompt injection:** text in the data that tries to give the LLM orders. We assume it can work, and make sure it gains nothing.
+- **Masking:** real account numbers become `ACC-001` before the LLM sees them, and change back only for the investigator.
+- **Audit log or trace?** The audit log is the legal record of who did what, and nobody can edit it. A trace is for developers: prompts, times and tokens.
+
+## Interview questions
+
+Answer out loud first, then check the file.
+
+1. Does one real transaction ID prove the claim "received money from 40 accounts"? (`report.py`)
+2. Which costs a bank more, a false alarm or a missed case? What does that mean for recall and precision? (`evals/scoring.py`)
+3. The LLM is tricked into calling a tool named `close_alert`. What happens, step by step? (`tests/test_api.py`)
+4. Why does the approval rule exist in the API, in the database and not only in the prompt? (`service.py`, `001_schema.sql`)
+5. Why must nothing with a side effect come before `interrupt()`? (`agent.py`)
+6. Why use both word search and meaning search? (`rules_search.py`)
+7. Neo4j is paused. What does the user notice? (`money_flow.py`)
+8. The sample has 54% suspicious alerts. Which numbers would change in a real bank, and why? (`docs/DATA.md`)
+9. Two investigators press Start on the same alert at the same moment. What stops a double run? (`service.py`)
+10. What false claim could still pass the citation check? How would you catch it? (`docs/DECISIONS.md`, 010)
