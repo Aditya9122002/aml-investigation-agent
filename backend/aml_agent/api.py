@@ -125,10 +125,24 @@ def alerts(
             LIMIT %(size)s OFFSET %(skip)s""",
             {"status": status, "rule": rule, "size": PAGE_SIZE, "skip": (page - 1) * PAGE_SIZE},
         ).fetchall()
+        counts = conn.execute(
+            """SELECT count(*) AS total, count(*) FILTER (WHERE status = 'open') AS open,
+                count(*) FILTER (WHERE status = 'escalated') AS escalated,
+                count(*) FILTER (WHERE status = 'closed') AS closed,
+                (SELECT count(*) FROM app.investigations WHERE status = 'awaiting_review')
+                    AS waiting
+            FROM bank.alerts"""
+        ).fetchone()
     total = rows[0]["total"] if rows else 0
     for row in rows:
         del row["total"]
-    return {"alerts": rows, "total": total, "page": page, "page_size": PAGE_SIZE}
+    return {
+        "alerts": rows,
+        "total": total,
+        "page": page,
+        "page_size": PAGE_SIZE,
+        "counts": counts,
+    }
 
 
 def _investigation(conn, column: str, value: str, examples_only: bool = False) -> dict | None:

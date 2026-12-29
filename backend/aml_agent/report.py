@@ -24,6 +24,14 @@ WORDS = re.compile(
     rf"\b(?:({'|'.join(TENS)})(?:[- ]({'|'.join(SMALL)}))?|({'|'.join(UNITS)}))\b", re.IGNORECASE
 )
 RULE_WORDS = re.compile(r"\b(?:RBI|Reserve Bank|PMLA|KYC Directions?|Master Directions?)\b", re.I)
+# Names of our own alert rules. RBI does not use them, so no RBI passage can support them.
+ALERT_RULES = re.compile(
+    r"\b(?:FAN_IN|FAN_OUT|PASS_THROUGH)\b|\b(?:fan[- ]?(?:in|out)|pass[- ]through) rule", re.I
+)
+# Naming a laundering method is an accusation, so the cited evidence must name it too.
+METHODS = re.compile(r"\b(struc)tur(?:ing|ed)\b|\b(smurf)|\b(layer)(?:ing|ed)\b|\b(mule)s?\b", re.I)
+# "(ACC-002 to ACC-008)" means nothing once the codes are swapped back to real account numbers.
+CODE_RANGE = re.compile(r"\s*\(ACC-\d+ (?:to|through|-|–) ACC-\d+\)")
 
 
 class Base(BaseModel):
@@ -82,7 +90,15 @@ def check_finding(finding: Finding, evidence: dict) -> str | None:
         evidence[c]["kind"] == "rule" for c in finding.citations
     ):
         return "mentions a regulation but does not cite a rule passage"
+    if any(evidence[c]["kind"] == "rule" for c in finding.citations):
+        if ALERT_RULES.search(finding.claim):
+            return "cites an RBI passage for one of our own alert rules, which RBI does not have"
+        if not RULE_WORDS.search(finding.claim):
+            return "cites an RBI passage but does not say what RBI asks for"
     cited = " ".join(json.dumps(evidence[c]["data"], default=str) for c in finding.citations)
+    stems = {stem.lower() for match in METHODS.findall(finding.claim) for stem in match if stem}
+    if any(stem not in cited.lower() for stem in stems):
+        return "names a laundering method that the cited evidence does not mention"
     known = numbers_in(cited)
     # Citing five transactions also supports the count "five".
     known.append(float(len(set(finding.citations))))
@@ -105,6 +121,15 @@ def check_report(report: Report, evidence: dict) -> list[str]:
     if not report.findings:
         problems.append("The report has no cited findings.")
     return problems
+
+
+def drop_code_ranges(report: Report) -> Report:
+    return report.model_copy(
+        update={
+            "summary": CODE_RANGE.sub("", report.summary),
+            "missing_information": [CODE_RANGE.sub("", m) for m in report.missing_information],
+        }
+    )
 
 
 def note_missing_rules(report: Report, evidence: dict) -> Report:

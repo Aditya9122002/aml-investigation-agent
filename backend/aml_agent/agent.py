@@ -16,7 +16,13 @@ from pydantic import ValidationError
 
 from .llm import LLM, LLMError
 from .masking import Masker
-from .report import Report, check_report, note_missing_rules, remove_unsupported
+from .report import (
+    Report,
+    check_report,
+    drop_code_ranges,
+    note_missing_rules,
+    remove_unsupported,
+)
 from .tools import ToolBox, tool_schemas
 
 MAX_STEPS = 6
@@ -31,7 +37,7 @@ How to work
   innocent explanations.
 - Check the money-flow question behind the alert first. Then test other explanations: cycle,
   pass_through and top_counterparties. Look at the largest transactions.
-- Search the RBI rules once or twice for the behaviour you found.
+- Read the RBI rules on one or two topics that fit the case.
 - Use only account codes you have been shown. Do not repeat a call.
 - You have at most {steps} rounds. When you have enough evidence, reply DONE without a tool.
 
@@ -45,11 +51,16 @@ Rules
 - Every finding needs citations: the exact evidence IDs, such as TXN-0000123, GRAPH-1,
   ACCOUNT-1 or a RULE ID.
 - Every number in a finding must appear in the evidence it cites. Do not calculate new numbers.
-- Cite a rule only for what its passage says. If there is no rule passage, do not mention any
-  rule, and list it under missing_information.
+- FAN_IN, FAN_OUT and PASS_THROUGH are our bank's own alert rules, not RBI rules.
+- Cite a RULE ID only in a finding that says what RBI asks for, in the words of that passage, and
+  how it fits this case. Leave out passages about something else. If there is no rule passage,
+  do not mention any rule, and list it under missing_information.
 - Put innocent explanations in reasons_to_close and suspicious ones in reasons_to_escalate.
 - A check that found nothing, such as no cycle or no pass-through, is a reason to close. Small
   amounts are too. Give the human both sides, even when one side is stronger.
+- Say what happened, not which crime it could be. Do not write structuring, smurfing, layering
+  or mule unless the cited evidence uses that word.
+- Do not say what is normal for an industry or a customer unless the evidence shows it.
 - Name accounts one by one. Never write a range such as "ACC-002 to ACC-008".
 - Profile fields are synthetic. Do not treat them as strong evidence.
 - Recommend ESCALATE when the evidence shows a pattern with no reasonable business explanation.
@@ -183,7 +194,7 @@ def build_graph(
             )
         except ValidationError as error:
             raise LLMError("The model returned a report in the wrong format") from error
-        report = note_missing_rules(report, state["evidence"])
+        report = note_missing_rules(drop_code_ranges(report), state["evidence"])
         audit("report_written", {"recommendation": report.recommendation, "rewrite": rewrites})
         return {"report": report.model_dump(), "rewrites": rewrites}
 
