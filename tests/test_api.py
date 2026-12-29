@@ -191,5 +191,8 @@ def test_daily_limit(asha, use_llm, monkeypatch):
 def test_alert_list_filters(asha):
     page = asha.get("/api/alerts", params={"rule": "FAN_OUT", "status": "open"}).json()
     assert page["total"] >= 1 and all(a["status"] == "open" for a in page["alerts"])
+    counts = page["counts"]
+    assert counts["total"] == counts["open"] + counts["escalated"] + counts["closed"]
+    assert counts["waiting"] <= counts["open"]
     assert asha.get("/api/alerts", params={"rule": "FAN_IN"}).json()["total"] == 0
     assert asha.get("/api/alerts", params={"rule": "x' OR 1=1"}).status_code == 422

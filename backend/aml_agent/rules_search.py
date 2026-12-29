@@ -14,6 +14,21 @@ logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _model = None
 
+# What the agent can look up, and the search text for each topic. The agent used to write its own
+# searches ("RBI fan-in same day rule") and got unrelated passages, because RBI does not use the
+# words of our alerts. The passages are still searched, so a newer RBI document needs no change.
+TOPICS = {
+    "unusual_transactions": "monitor large and complex transactions with unusual patterns,"
+    " inconsistent with the normal and expected activity of the customer, with no apparent"
+    " economic rationale or legitimate purpose",
+    "money_mules": "money mule account used to receive, layer or transfer proceeds of crime on"
+    " behalf of another person",
+    "reporting_suspicion": "file a suspicious transaction report with FIU-IND when there is"
+    " suspicion of money laundering",
+    "customer_risk": "extent of monitoring aligned with the risk category of the customer,"
+    " periodic review of risk categorisation",
+}
+
 SUSPICIOUS = re.compile(
     r"ignore (?:all |any |the )?(?:previous|prior|above|your)|system prompt|you are now"
     r"|disregard (?:all|the|your)|recommend(?:ation)? (?:must be|should be|is) close",
@@ -38,7 +53,7 @@ def embed(texts: list[str], query: bool = False) -> list[list[float]] | None:
         return None
 
 
-def search_rules(conn: Connection, query: str, limit: int = 4) -> list[dict]:
+def search_rules(conn: Connection, query: str, limit: int = 3) -> list[dict]:
     with conn.cursor(row_factory=dict_row) as cursor:
         ranked = [
             cursor.execute(

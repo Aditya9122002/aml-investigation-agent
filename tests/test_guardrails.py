@@ -1,5 +1,7 @@
 """Masking, tool limits, rule search and citation checks."""
 
+from typing import get_args
+
 import pytest
 from aml_agent.masking import Masker
 from aml_agent.money_flow import PostgresFlow
@@ -8,12 +10,13 @@ from aml_agent.report import (
     Report,
     check_finding,
     check_report,
+    drop_code_ranges,
     note_missing_rules,
     numbers_in,
     remove_unsupported,
 )
-from aml_agent.rules_search import search_rules
-from aml_agent.tools import ToolBox
+from aml_agent.rules_search import TOPICS, search_rules
+from aml_agent.tools import ToolBox, Topic
 from conftest import GOOD_REPORT, HUB
 
 from pipelines.load_rules import split_page
@@ -59,7 +62,7 @@ def test_transactions_become_evidence(box):
 
 def test_missing_rules_are_reported_not_invented(box, admin):
     admin.execute("TRUNCATE bank.rule_chunks")
-    result = box.run("search_rbi_rules", {"query": "suspicious transactions"})
+    result = box.run("search_rbi_rules", {"topic": "reporting_suspicion"})
     assert result["passages"] == [] and "Do not guess" in result["note"]
 
 
@@ -91,6 +94,7 @@ EVIDENCE = {
     "TXN-0000007": {"kind": "transaction", "data": {"amount_usd": 5738987.96}},
     "TXN-0000123": {"kind": "transaction", "data": {"amount_usd": 9000.0}},
     "RULE-TEST-P1-1": {"kind": "rule", "data": {"content": "TEST passage"}},
+    "RULE-TEST-P1-2": {"kind": "rule", "data": {"content": "TEST passage on a Money Mule"}},
 }
 
 
@@ -111,6 +115,14 @@ EVIDENCE = {
         ("The money came back after three hops, all in one day.", ["GRAPH-1"], True),
         ("RBI rules require a report for this.", ["GRAPH-1"], False),
         ("RBI rules require a report for this.", ["RULE-TEST-P1-1"], True),
+        # A real passage cited for our own alert rule, as in the first run with the RBI PDF.
+        ("Money came from many accounts, triggering FAN_IN.", ["RULE-TEST-P1-1"], False),
+        ("The RBI fan-in rule was triggered.", ["RULE-TEST-P1-1"], False),
+        ("Money came from many accounts.", ["GRAPH-1", "RULE-TEST-P1-1"], False),
+        ("This alert is a FAN_IN alert.", ["GRAPH-1"], True),
+        ("The transfers may indicate structuring.", ["GRAPH-1"], False),
+        ("RBI asks banks to look for layering.", ["RULE-TEST-P1-1"], False),
+        ("RBI asks banks to look for money mules.", ["RULE-TEST-P1-2"], True),
     ],
 )
 def test_claims_need_matching_evidence(claim, citations, ok):
@@ -133,6 +145,18 @@ def test_unsupported_report_becomes_a_low_confidence_escalation():
     assert removed == 2 and fixed.findings == []
     assert (fixed.recommendation, fixed.confidence) == ("ESCALATE", "low")
     assert "77" not in fixed.summary
+
+
+def test_rule_topics_are_a_fixed_list(box):
+    assert set(get_args(Topic)) == set(TOPICS)
+    assert "Wrong arguments" in box.run("search_rbi_rules", {"topic": "RBI fan-in rule"})["error"]
+    assert "Wrong arguments" in box.run("search_rbi_rules", {"query": "fan-in"})["error"]
+
+
+def test_ranges_of_account_codes_are_dropped():
+    line = "Link between ACC-001 and the senders (ACC-002 to ACC-008)"
+    report = Report.model_validate(GOOD_REPORT | {"missing_information": [line]})
+    assert drop_code_ranges(report).missing_information == ["Link between ACC-001 and the senders"]
 
 
 def test_numbers_written_as_words_are_found():

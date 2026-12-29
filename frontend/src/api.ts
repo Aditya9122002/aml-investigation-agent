@@ -15,6 +15,13 @@ export type AlertRow = {
   recommendation: Outcome | null;
 };
 
+export type AlertPage = {
+  alerts: AlertRow[];
+  total: number;
+  page_size: number;
+  counts?: Record<"total" | "open" | "escalated" | "closed" | "waiting", number>;
+};
+
 export type AlertDetail = AlertRow & {
   entity_type: string;
   risk_rating: string;
@@ -58,6 +65,7 @@ export type ExampleRow = {
   investigation_id: string;
   alert_id: string;
   reason: string;
+  rules: string[];
   recommendation: Outcome;
   status: "approved" | "rejected";
   final_outcome: Outcome;
@@ -133,6 +141,8 @@ const usd = new Intl.NumberFormat("en-US", {
   currency: "USD",
   maximumFractionDigits: 0,
 });
+const cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+export const exactMoney = (value: unknown) => cents.format(Number(value));
 export const money = (value: unknown) => usd.format(Number(value));
 export const percent = (value: number | null | undefined) =>
   value == null ? "–" : `${(value * 100).toFixed(1)}%`;

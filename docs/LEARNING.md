@@ -46,6 +46,8 @@ A cycle must also make sense in time: each transfer happens after the one before
 - **Hybrid search:** search by meaning and by exact words, then merge the two lists. Exact words help with terms such as "PEP" or "KYC".
 - See `backend/aml_agent/rules_search.py`.
 
+**What went wrong in the first real run:** the report cited a real RBI passage that had nothing to do with the claim. The ID existed, so the check passed. The cause was the search: the agent used our words ("fan-in"), and RBI uses other words ("transactions with unusual patterns"). Meaning search always returns the closest passage, even when nothing is close. We fixed the search (four tested topics) and the check (a rule citation must say what RBI asks for).
+
 ## LangGraph (Phase 5)
 
 - **State:** one dictionary that every step reads and updates.

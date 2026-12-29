@@ -9,10 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .masking import Masker
 from .money_flow import MoneyFlow, Question
-from .rules_search import search_rules
+from .rules_search import TOPICS, search_rules
 
 TXN_COLUMNS = """txn_id, ts, from_account, to_account, amount_paid::float AS amount_paid,
     currency_paid, amount_usd::float AS amount_usd, payment_format"""
+Topic = Literal["unusual_transactions", "money_mules", "reporting_suspicion", "customer_risk"]
 
 
 class Strict(BaseModel):
@@ -46,9 +47,14 @@ class MoneyFlowArgs(Strict):
 
 
 class RulesArgs(Strict):
-    """Search official RBI KYC/AML rule passages."""
+    """Read the official RBI KYC/AML rule passages on one topic.
 
-    query: str = Field(min_length=3, max_length=200, description="What the rule is about")
+    unusual_transactions: what a bank must monitor and what makes a transaction suspicious.
+    money_mules: accounts used to move money for others. reporting_suspicion: reports to the
+    Financial Intelligence Unit. customer_risk: how a customer's risk rating affects monitoring.
+    """
+
+    topic: Topic
 
 
 TOOLS: dict[str, type[Strict]] = {
@@ -120,7 +126,7 @@ class ToolBox:
             """SELECT a.account_id, a.bank_name, a.has_full_history, c.name, c.entity_type,
                 c.industry, c.risk_rating, c.relationship_years,
                 c.expected_monthly_turnover_usd::float
-                    AS whole_customer_expected_monthly_turnover_usd,
+                    AS expected_monthly_turnover_usd,
                 (SELECT count(*) FROM bank.accounts o WHERE o.customer_id = c.customer_id)
                     AS accounts_of_this_customer
             FROM bank.accounts a JOIN bank.customers c USING (customer_id)
@@ -149,9 +155,11 @@ class ToolBox:
         )
         note = "Profile fields are synthetic. Totals cover 1-10 September 2022 only."
         if (accounts := profile[0]["accounts_of_this_customer"]) > 1:
+            # The figure covers all accounts together. Shown next to one account, it misleads.
+            del profile[0]["expected_monthly_turnover_usd"]
             note += (
-                f" The expected turnover is for all {accounts} accounts of the customer together,"
-                " so do not compare it with this one account."
+                f" The customer has {accounts} accounts, so no expected turnover is known for"
+                " this one."
             )
         if not profile[0]["has_full_history"]:
             note += " This account is outside the sample, so its history is incomplete."
@@ -194,7 +202,7 @@ class ToolBox:
         return result | {"transactions": self._transactions(rows)} if rows else result
 
     def search_rbi_rules(self, args: RulesArgs) -> dict:
-        rows = search_rules(self.conn, args.query)
+        rows = search_rules(self.conn, TOPICS[args.topic])
         if not rows:
             return {"passages": [], "note": "No matching rule passage was found. Do not guess."}
         return {

@@ -10,6 +10,9 @@ import groq
 from .config import get_settings
 from .tracing import observe_generation
 
+# Groq's codes for "the model wrote something we could not read". Asking again usually helps.
+BROKEN_OUTPUT = {"tool_use_failed", "json_validate_failed", "output_parse_failed"}
+
 
 class LLMError(RuntimeError):
     pass
@@ -47,12 +50,13 @@ class GroqLLM:
         self.usage = Usage()
 
     def _call(self, **options):
+        temperature = 0.0
         for attempt in range(6):
             try:
                 with observe_generation(self.model, options["messages"]) as trace:
                     result = self.client.chat.completions.create(
                         model=self.model,
-                        temperature=0,
+                        temperature=temperature,
                         reasoning_effort="low",
                         max_completion_tokens=2500,
                         **options,
@@ -69,14 +73,14 @@ class GroqLLM:
             except (groq.APIConnectionError, groq.InternalServerError) as error:
                 wait, reason = 2.0**attempt, f"Groq is unavailable ({type(error).__name__})."
             except groq.BadRequestError as error:
-                # The model sometimes writes a broken tool call or broken JSON. Ask again.
                 body = error.body if isinstance(error.body, dict) else {}
                 code = (body.get("error") or {}).get("code", "")
-                if code not in ("tool_use_failed", "json_validate_failed") or attempt >= 2:
+                if code not in BROKEN_OUTPUT or attempt >= 2:
                     raise LLMError(
                         f"Groq rejected the request ({code or 'bad request'})"
                     ) from error
                 wait, reason = 0.5, "The model kept producing broken output."
+                temperature = 0.3  # the same question at 0 tends to break in the same way
             except groq.APIStatusError as error:
                 raise LLMError(f"Groq returned error {error.status_code}") from error
             if time.monotonic() + wait > self.deadline:
