@@ -89,3 +89,20 @@
 - **Why:** The app needs two roles and a handful of users. A salted password hash (scrypt) and a signed, https-only cookie are enough, and no new service is needed.
 - **Alternative:** Supabase Auth, with sign-up, password reset and multi-factor login.
 - **Trade-off:** No password reset page and no multi-factor login. A real bank would use its own single sign-on.
+
+## 012: Fixed topics for the rule search
+
+- **Date:** 2026-12-29
+- **Status:** Accepted
+- **Why:** In the first run with the real RBI document, the agent searched for "RBI fan-in multiple counterparties same day rule". RBI does not use our alert names, so the search returned a passage about overseas branches, and the report cited it. A score limit did not help: bad searches scored 0.69 to 0.73 and good ones 0.69 to 0.78. Now the agent picks one of four topics, and we wrote and checked the search text for each.
+- **Also:** A finding that cites a rule must say what RBI asks for. It cannot cite RBI for our own alert rules, or name a laundering method that its evidence does not mention.
+- **Alternative:** Refuse bad searches and ask the agent to try again. We tried it: the agent gave up, and the report had no rule at all.
+- **Trade-off:** The agent cannot look up a topic we did not think of. The code still cannot tell whether a passage truly supports a claim, so the investigator sees the full passage beside it.
+
+## 013: Website design
+
+- **Date:** 2026-12-29
+- **Status:** Accepted
+- **Why:** The main job of the page is to let a person check the agent. So selecting a source highlights the claim, its evidence and the money lines together. The first screen of the home page is that same feature with a real result, not a description of it. The rules are in `DESIGN.md`, based on the open-design guides (Apache-2.0).
+- **Alternative:** A ready-made component library, which is faster to build but looks like every other dashboard.
+- **Trade-off:** We maintain our own CSS and our own money map.

@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { type Evidence, type Finding, type Investigation, money } from "./api";
+import { type Evidence, exactMoney, type Finding, type Investigation } from "./api";
 import { FlowMap } from "./FlowMap";
 
 const EVENTS: Record<string, string> = {
@@ -21,6 +21,14 @@ const TOOLS: Record<string, string> = {
   search_rbi_rules: "Searched the RBI rules",
 };
 
+const QUESTIONS: Record<string, string> = {
+  fan_in: "Busiest day of receiving from many accounts",
+  fan_out: "Busiest day of sending to many accounts",
+  cycle: "Did the money come back?",
+  pass_through: "Was money sent on the day it came in?",
+  top_counterparties: "Who does this account trade with most?",
+};
+
 export const outcomeWord = (outcome: string | null) =>
   outcome === "ESCALATE" ? "Escalate" : outcome === "CLOSE" ? "Close" : "–";
 
@@ -29,6 +37,7 @@ export function Outcome({ value }: { value: string | null }) {
 }
 
 function label(key: string) {
+  if (key === "ts") return "Time";
   const words = key.replace(/_usd$/, " (USD)").replaceAll("_", " ");
   return words[0].toUpperCase() + words.slice(1);
 }
@@ -36,8 +45,9 @@ function label(key: string) {
 function show(key: string, value: unknown): ReactNode {
   if (value === null || value === undefined) return "–";
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (key.endsWith("_usd")) return money(value);
-  if (typeof value === "number") return value.toLocaleString("en-US");
+  if (key === "question") return QUESTIONS[String(value)] ?? String(value);
+  if (key.endsWith("_usd")) return exactMoney(value);
+  if (typeof value === "number") return value.toLocaleString("en-US", { maximumFractionDigits: 8 });
   if (Array.isArray(value)) {
     if (value.length && typeof value[0] === "object") {
       return (
@@ -45,23 +55,32 @@ function show(key: string, value: unknown): ReactNode {
           {value.map((item, i) => (
             <li key={i}>
               {Object.entries(item as object)
-                .map(([k, v]) => `${label(k)}: ${k.endsWith("_usd") ? money(v) : v}`)
+                .map(([k, v]) => `${label(k)}: ${k.endsWith("_usd") ? exactMoney(v) : v}`)
                 .join(", ")}
             </li>
           ))}
         </ul>
       );
     }
-    return key === "path" ? value.join(" → ") : value.join(", ");
+    if (key === "path") return value.join(" → ");
+    return value.map((item, i) => (
+      <span key={i} className="id item">
+        {String(item)}
+      </span>
+    ));
   }
   if (typeof value === "object") return <Fields data={value as Record<string, unknown>} />;
   return String(value).replace("T", " ");
 }
 
 function Fields({ data }: { data: Record<string, unknown> }) {
+  // The question a money-flow check answers comes before its answer.
+  const entries = Object.entries(data).sort(
+    ([a], [b]) => Number(b === "question") - Number(a === "question"),
+  );
   return (
     <dl>
-      {Object.entries(data).map(([key, value]) => (
+      {entries.map(([key, value]) => (
         <div key={key}>
           <dt>{label(key)}</dt>
           <dd>{show(key, value)}</dd>
@@ -71,27 +90,44 @@ function Fields({ data }: { data: Record<string, unknown> }) {
   );
 }
 
-function Findings({
+const KINDS: Record<string, string> = {
+  alert: "The alert",
+  account: "Account profile",
+  transaction: "Transaction",
+  graph: "Money-flow check",
+};
+
+const TONES = {
+  escalate: "M12 19V6M6 11.5l6-6 6 6",
+  close: "M5 12.5l4.5 4.5L19 7.5",
+};
+
+export function Findings({
   title,
-  empty,
+  tone,
   items,
   selected,
   onSelect,
 }: {
   title: string;
-  empty: string;
+  tone: keyof typeof TONES;
   items: Finding[];
   selected: string | null;
   onSelect: (id: string) => void;
 }) {
   return (
-    <section className="findings">
-      <h3>{title}</h3>
-      {items.length === 0 && <p className="quiet">{empty}</p>}
+    <section className={`findings ${tone}`}>
+      <h3>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d={TONES[tone]} />
+        </svg>
+        {title}
+      </h3>
+      {items.length === 0 && <p className="quiet">The agent found none it could prove.</p>}
       <ul>
         {items.map((item, i) => (
           <li key={i}>
-            <p>{item.claim}</p>
+            <p>{selected && item.citations.includes(selected) ? <mark>{item.claim}</mark> : item.claim}</p>
             <div className="citations">
               {item.citations.map((id) => (
                 <button key={id} type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
@@ -106,16 +142,68 @@ function Findings({
   );
 }
 
-function EvidencePanel({ id, item }: { id: string | null; item: Evidence | undefined }) {
+export function EvidenceRecord({ id, item, onClose }: { id: string | null; item?: Evidence; onClose: () => void }) {
+  if (!id || !item) {
+    return <p className="record quiet empty">Select a source next to a claim to see the proof behind it.</p>;
+  }
+  const { page, content, ...rest } = item.data as { page?: number; content?: string };
   return (
-    <aside className="evidence" aria-live="polite">
-      <h3>{id && item ? id : "Evidence"}</h3>
-      {id && item ? (
-        <Fields data={item.data} />
-      ) : (
-        <p className="quiet">Select a citation next to a claim to see the proof behind it.</p>
-      )}
+    <aside className="record" aria-live="polite" aria-label="Selected proof">
+      <header>
+        <h3>{item.kind === "rule" ? `RBI rules, page ${page}` : (KINDS[item.kind] ?? "Evidence")}</h3>
+        <span className="id">{id}</span>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </header>
+      {item.kind === "rule" ? <blockquote>{content}</blockquote> : <Fields data={rest} />}
     </aside>
+  );
+}
+
+/** Claims on the left, their proof on the right. Selecting a source marks both. */
+function Proof({
+  escalate,
+  close,
+  missing = [],
+  evidence,
+  account,
+}: {
+  escalate: Finding[];
+  close: Finding[];
+  missing?: string[];
+  evidence: Record<string, Evidence>;
+  account: string;
+}) {
+  // On a phone the proof covers part of the screen, so it opens only when asked for.
+  const [selected, setSelected] = useState<string | null>(() => {
+    if (!window.matchMedia("(min-width: 861px)").matches) return null;
+    const cited = [...escalate, ...close].flatMap((finding) => finding.citations);
+    return cited.find((id) => evidence[id]?.kind === "graph") ?? cited[0] ?? null;
+  });
+  return (
+    <div className="proof">
+      <div className="claims">
+        <Findings title="Reasons to escalate" tone="escalate" items={escalate} selected={selected} onSelect={setSelected} />
+        <Findings title="Reasons to close" tone="close" items={close} selected={selected} onSelect={setSelected} />
+        {missing.length > 0 && (
+          <section className="findings">
+            <h3>What the agent could not find out</h3>
+            <ul>
+              {missing.map((text) => (
+                <li key={text}>
+                  <p>{text}</p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      <div className="evidence">
+        <FlowMap evidence={evidence} account={account} selected={selected} />
+        <EvidenceRecord id={selected} item={selected ? evidence[selected] : undefined} onClose={() => setSelected(null)} />
+      </div>
+    </div>
   );
 }
 
@@ -138,75 +226,64 @@ export function AuditTrail({ lines }: { lines: Investigation["audit"] }) {
   );
 }
 
+const LEVELS = ["low", "medium", "high"];
+
+function Confidence({ value }: { value: "low" | "medium" | "high" }) {
+  return (
+    <p className="confidence">
+      <span aria-hidden="true">
+        {LEVELS.map((level, i) => (
+          <i key={level} className={i <= LEVELS.indexOf(value) ? "on" : ""} />
+        ))}
+      </span>
+      {value[0].toUpperCase() + value.slice(1)} confidence
+    </p>
+  );
+}
+
 export function CaseFile({ data, children }: { data: Investigation; children?: ReactNode }) {
-  const [selected, setSelected] = useState<string | null>(null);
   const { report, evidence } = data;
   if (!report || !evidence) return null;
   const decided = data.status === "approved" || data.status === "rejected";
   return (
     <>
-      <section className="verdict">
+      <section className={decided ? "card verdict decided" : "card verdict"}>
         <div>
-          <h2>
-            The agent recommends: <Outcome value={report.recommendation} />
-          </h2>
-          <p>{report.summary}</p>
-          <p className="quiet">Confidence: {report.confidence}</p>
+          <h2>The agent recommends</h2>
+          <Outcome value={report.recommendation} />
+          <Confidence value={report.confidence} />
         </div>
         {decided && (
-          <div className="final">
-            <h2>
-              Final decision: <Outcome value={data.final_outcome} />
-            </h2>
-            <p>
-              {data.decided_by} {data.status === "approved" ? "agreed with" : "overruled"} the agent
-              on {new Date(data.decided_at!).toLocaleDateString()}.
+          <div>
+            <h2>The person decided</h2>
+            <Outcome value={data.final_outcome} />
+            <p className="quiet">
+              {data.decided_by} {data.status === "approved" ? "agreed with" : "overruled"} the agent on{" "}
+              {new Date(data.decided_at!).toLocaleDateString()}.
             </p>
-            {data.decision_note && <blockquote>{data.decision_note}</blockquote>}
           </div>
         )}
-      </section>
-
-      <div className="case-grid">
-        <div>
-          <Findings
-            title="Reasons to escalate"
-            empty="The agent found none it could prove."
-            items={report.reasons_to_escalate}
-            selected={selected}
-            onSelect={setSelected}
-          />
-          <Findings
-            title="Reasons to close"
-            empty="The agent found none it could prove."
-            items={report.reasons_to_close}
-            selected={selected}
-            onSelect={setSelected}
-          />
-          {report.missing_information.length > 0 && (
-            <section className="findings">
-              <h3>What is missing</h3>
-              <ul>
-                {report.missing_information.map((text) => (
-                  <li key={text}>
-                    <p>{text}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
+        <div className="summary">
+          <p>{report.summary}</p>
+          {data.decision_note && (
+            <blockquote>
+              {data.decided_by} wrote: {data.decision_note}
+            </blockquote>
           )}
         </div>
-        <EvidencePanel id={selected} item={selected ? evidence[selected] : undefined} />
-      </div>
+      </section>
+
+      <Proof
+        escalate={report.reasons_to_escalate}
+        close={report.reasons_to_close}
+        missing={report.missing_information}
+        evidence={evidence}
+        account={data.account_id}
+      />
 
       {children}
 
-      <section>
-        <h2>Where the money went</h2>
-        <FlowMap evidence={evidence} account={data.account_id} />
-      </section>
-
-      <section>
+      <section className="trail">
         <h2>Audit trail</h2>
         <AuditTrail lines={data.audit} />
       </section>
