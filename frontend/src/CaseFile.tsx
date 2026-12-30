@@ -22,8 +22,8 @@ const TOOLS: Record<string, string> = {
 };
 
 const QUESTIONS: Record<string, string> = {
-  fan_in: "Busiest day of receiving from many accounts",
-  fan_out: "Busiest day of sending to many accounts",
+  fan_in: "Received from many accounts in one day?",
+  fan_out: "Sent to many accounts in one day?",
   cycle: "Did the money come back?",
   pass_through: "Was money sent on the day it came in?",
   top_counterparties: "Who does this account trade with most?",
@@ -245,6 +245,8 @@ export function CaseFile({ data, children }: { data: Investigation; children?: R
   const { report, evidence } = data;
   if (!report || !evidence) return null;
   const decided = data.status === "approved" || data.status === "rejected";
+  // The public page never shows a login name. The server sends "investigator" instead.
+  const person = data.decided_by === "investigator" ? "The investigator" : data.decided_by;
   return (
     <>
       <section className={decided ? "card verdict decided" : "card verdict"}>
@@ -258,7 +260,7 @@ export function CaseFile({ data, children }: { data: Investigation; children?: R
             <h2>The person decided</h2>
             <Outcome value={data.final_outcome} />
             <p className="quiet">
-              {data.decided_by} {data.status === "approved" ? "agreed with" : "overruled"} the agent on{" "}
+              {person} {data.status === "approved" ? "agreed with" : "overruled"} the agent on{" "}
               {new Date(data.decided_at!).toLocaleDateString()}.
             </p>
           </div>
@@ -267,7 +269,7 @@ export function CaseFile({ data, children }: { data: Investigation; children?: R
           <p>{report.summary}</p>
           {data.decision_note && (
             <blockquote>
-              {data.decided_by} wrote: {data.decision_note}
+              {person} wrote: {data.decision_note}
             </blockquote>
           )}
         </div>
