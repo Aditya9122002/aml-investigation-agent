@@ -18,6 +18,8 @@ from neo4j.exceptions import DriverError, Neo4jError
 from psycopg import Connection
 from psycopg.rows import dict_row
 
+from .alert_rules import FAN_LIMIT
+
 Question = Literal["fan_in", "fan_out", "cycle", "pass_through", "top_counterparties"]
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ def _shape_fan(rows: list[dict], total: dict | None) -> dict:
     if not total:
         return {"found": False}
     return {
-        "found": total["counterparties"] > 1,
+        "found": total["counterparties"] >= FAN_LIMIT,
         "day": str(total["day"]),
         "different_counterparties": total["counterparties"],
         "transfer_count": total["transfers"],

@@ -219,6 +219,23 @@ def test_special_hyphens_and_spaces_do_not_hide_a_date():
     assert "covers 10 days" in check_finding(bad, evidence)
 
 
+def test_a_few_senders_are_not_a_fan_in(box, admin):
+    """ALERT-0115 called two senders a fan-in pattern. Our bank's own rule needs five."""
+    admin.cursor().executemany(
+        "INSERT INTO bank.transactions VALUES"
+        " (%s, '2022-09-09 01:00:00', %s, %s, 10, 'US Dollar', 10, 'US Dollar', 10, 'ACH')",
+        [(f"TXN-FEW{n}", acc(n), HUB) for n in range(2, 6)],
+    )
+    ask = {"account": "ACC-001", "question": "fan_in"}
+    try:
+        four = box.run("ask_money_flow", {**ask, "day": "2022-09-09"})
+        assert (four["found"], four["different_counterparties"]) == (False, 4)
+    finally:
+        admin.execute("DELETE FROM bank.transactions WHERE txn_id LIKE 'TXN-FEW%'")
+    nothing = box.run("ask_money_flow", {**ask, "day": "2022-09-09"})
+    assert (nothing["found"], nothing["day"]) == (False, "2022-09-09")
+
+
 def test_whole_period_answers_say_so(box):
     for question in ("top_counterparties", "cycle"):
         result = box.run("ask_money_flow", {"account": "ACC-001", "question": question})

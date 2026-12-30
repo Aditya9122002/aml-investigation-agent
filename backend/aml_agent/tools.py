@@ -41,7 +41,7 @@ class TransactionsArgs(Strict):
 class MoneyFlowArgs(Strict):
     """Ask one money-flow question about an account.
 
-    fan_in: received from many accounts in one day. fan_out: sent to many accounts in one day.
+    fan_in: received from 5 or more accounts in one day. fan_out: sent to 5 or more in one day.
     pass_through: sent out on the day it came in. These three look at one day. For the alert's
     account that is the day the alert is about, unless you give another day. For other accounts
     it is their busiest day. cycle: money that returns to the account. top_counterparties: who
@@ -205,6 +205,8 @@ class ToolBox:
     def ask_money_flow(self, account_id: str, args: MoneyFlowArgs) -> dict:
         day = args.day or self._alert_day(account_id, args.question)
         answer = self.flow.ask(args.question, account_id, day)
+        if day and args.question in ONE_DAY:
+            answer = {"day": str(day)} | answer  # with no payments at all, still say which day
         result = self._file(
             self._next_id("GRAPH"),
             "graph",
