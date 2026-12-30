@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "AML investigation agent: API, tools and LangGraph workflow"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "certifi>=2026.11",
     "fastapi>=0.168",
     "fastembed>=0.10",
     "groq>=1.7",

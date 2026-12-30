@@ -63,6 +63,8 @@ A cycle must also make sense in time: each transfer happens after the one before
 - **Dev and test split:** tune on dev, report on test. Tuning on test is like seeing the exam first.
 - **95% range:** with few test cases the true rate could be quite different. The range says how different.
 
+**A test score cannot find every mistake.** All citation checks passed on a report about the wrong day, because every number in it was real. A person found it by comparing the report with the alert. So read some reports yourself before you trust a score. When you find a mistake, add a test for it, then fix the cause. Here the cause was our tool, not the AI (`docs/DECISIONS.md`, 014).
+
 ## Guardrails and observability (Phase 7)
 
 - **Prompt injection:** text in the data that tries to give the LLM orders. We assume it can work, and make sure it gains nothing.
@@ -83,3 +85,4 @@ Answer out loud first, then check the file.
 8. The sample has 54% suspicious alerts. Which numbers would change in a real bank, and why? (`docs/DATA.md`)
 9. Two investigators press Start on the same alert at the same moment. What stops a double run? (`service.py`)
 10. What false claim could still pass the citation check? How would you catch it? (`docs/DECISIONS.md`, 010)
+11. A report describes the wrong day, and every citation check passes. How is that possible, and how did we fix it? (`tools.py`, `report.py`)

@@ -51,6 +51,9 @@ Rules
 - Every finding needs citations: the exact evidence IDs, such as TXN-0000123, GRAPH-1,
   ACCOUNT-1 or a RULE ID.
 - Every number in a finding must appear in the evidence it cites. Do not calculate new numbers.
+- Totals in ACCOUNT evidence cover 1-10 September together, never a single day.
+- amount_usd is our own conversion, so that amounts can be compared. It does not mean that the
+  customer exchanged currency.
 - FAN_IN, FAN_OUT and PASS_THROUGH are our bank's own alert rules, not RBI rules.
 - Cite a RULE ID only in a finding that says what RBI asks for, in the words of that passage, and
   how it fits this case. Leave out passages about something else. If there is no rule passage,

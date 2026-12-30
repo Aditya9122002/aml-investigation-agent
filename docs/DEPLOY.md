@@ -20,7 +20,7 @@ The second script creates the tables and two weaker logins, and writes `DATABASE
 
 ## 2. Neo4j Aura (optional)
 
-Without it, the money-flow questions run in PostgreSQL. Create a free instance at console.neo4j.io, copy its three values into `.env`, then run:
+Without it, the money-flow questions run in PostgreSQL. Create a free instance at console.neo4j.io, copy its three values into `.env` (the username is often the instance ID, not `neo4j`), then run:
 
 ```powershell
 uv run python pipelines/load_graph.py

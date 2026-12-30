@@ -106,3 +106,20 @@
 - **Why:** The main job of the page is to let a person check the agent. So selecting a source highlights the claim, its evidence and the money lines together. The first screen of the home page is that same feature with a real result, not a description of it. The rules are in `DESIGN.md`, based on the open-design guides (Apache-2.0).
 - **Alternative:** A ready-made component library, which is faster to build but looks like every other dashboard.
 - **Trade-off:** We maintain our own CSS and our own money map.
+
+## 014: The code picks the day of an alert
+
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Why:** A person reading three finished reports found two about the wrong day. ALERT-0027 is about 9 accounts paid on 1 September, but the report described 11 accounts on 2 September. The AI was not guessing: our tool always returned the busiest day. For 211 of 683 alerts that is not the day of the alert. Every citation check passed, because the numbers were real, only from another day.
+- **Fix:** The code finds the day each rule fired and uses it. We compared the tool with the number written in each alert: 721 of 721 match, in PostgreSQL and in Neo4j. The checks now also refuse proof from another day in a claim about the alert, and a 10-day total given as the amount of one day.
+- **Alternative:** Tell the AI in the prompt to pass the right day. It would work most of the time, and we could not prove when it did not.
+- **Trade-off:** The 40-alert test had to start again. Its first 8 results came from the old tool, so they are kept apart and not counted.
+
+## 015: How the 40-alert test runs
+
+- **Date:** 2026-12-30
+- **Status:** Accepted
+- **Why:** The free Groq limit spreads the test over several days. So the 40 alerts and their order are fixed, every result is saved at once, and no score is shown before all 40 are done. Looking early tempts you to stop or change something when the number looks good.
+- **Also:** The test always uses PostgreSQL, because Neo4j can pause between days. Results are kept apart by a code made from the model and every file that shapes a report. Before, a change inside a tool would have been mixed in without notice.
+- **Trade-off:** Even a small edit in those files starts the test again.

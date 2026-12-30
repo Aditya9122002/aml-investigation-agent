@@ -7,12 +7,16 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .alert_rules import RULE_DAYS
 from .masking import Masker
 from .money_flow import MoneyFlow, Question
 from .rules_search import TOPICS, search_rules
 
 TXN_COLUMNS = """txn_id, ts, from_account, to_account, amount_paid::float AS amount_paid,
     currency_paid, amount_usd::float AS amount_usd, payment_format"""
+# These questions look at one day. The others always cover the whole sample, so they say so.
+ONE_DAY = ("fan_in", "fan_out", "pass_through")
+PERIOD = "all days, 1-10 September 2022"
 Topic = Literal["unusual_transactions", "money_mules", "reporting_suspicion", "customer_risk"]
 
 
@@ -37,13 +41,18 @@ class TransactionsArgs(Strict):
 class MoneyFlowArgs(Strict):
     """Ask one money-flow question about an account.
 
-    fan_in: busiest day of receiving from many accounts. fan_out: busiest day of sending to
-    many accounts. cycle: money that returns to the account. pass_through: money sent out on
-    the day it came in. top_counterparties: who it trades with most.
+    fan_in: received from many accounts in one day. fan_out: sent to many accounts in one day.
+    pass_through: sent out on the day it came in. These three look at one day. For the alert's
+    account that is the day the alert is about, unless you give another day. For other accounts
+    it is their busiest day. cycle: money that returns to the account. top_counterparties: who
+    it trades with most.
     """
 
     account: str = Field(description="Account code, such as ACC-001")
     question: Question
+    day: date | None = Field(
+        None, description="Another day, as YYYY-MM-DD. Not for cycle or top_counterparties"
+    )
 
 
 class RulesArgs(Strict):
@@ -115,11 +124,17 @@ class ToolBox:
         return getattr(self, name)(account_id, args)
 
     def alert(self, alert: dict) -> dict:
-        return self._file(
-            "ALERT-1",
-            "alert",
-            {k: alert[k] for k in ("account_id", "alert_date", "rules", "reason")},
-        )
+        days = self._rows(RULE_DAYS, {"id": alert["account_id"]})[0]
+        facts = {k: alert[k] for k in ("account_id", "alert_date", "rules", "reason")}
+        facts["rule_days"] = {rule: days[rule] or alert["alert_date"] for rule in alert["rules"]}
+        return self._file("ALERT-1", "alert", facts)
+
+    def _alert_day(self, account_id: str, question: Question) -> date | None:
+        """The day the alert is about. The code picks it, so the LLM cannot pick a wrong one."""
+        alert = self.evidence.get("ALERT-1", {}).get("data")
+        if not alert or self.masker.account(alert["account_id"]) != account_id:
+            return None
+        return date.fromisoformat(alert["rule_days"].get(question.upper(), alert["alert_date"]))
 
     def get_account_overview(self, account_id: str, _args: ProfileArgs | None = None) -> dict:
         profile = self._rows(
@@ -188,11 +203,14 @@ class ToolBox:
         return {"matching": matching, "shown": len(rows), "transactions": self._transactions(rows)}
 
     def ask_money_flow(self, account_id: str, args: MoneyFlowArgs) -> dict:
-        answer = self.flow.ask(args.question, account_id)
+        day = args.day or self._alert_day(account_id, args.question)
+        answer = self.flow.ask(args.question, account_id, day)
         result = self._file(
             self._next_id("GRAPH"),
             "graph",
-            {"question": args.question, "account": account_id, "source": self.flow.name, **answer},
+            {"question": args.question, "account": account_id, "source": self.flow.name}
+            | ({} if "day" in answer or args.question in ONE_DAY else {"period": PERIOD})
+            | answer,
         )
         rows = self._rows(
             f"SELECT {TXN_COLUMNS} FROM bank.transactions"  # noqa: S608

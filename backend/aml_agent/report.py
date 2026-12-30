@@ -2,9 +2,9 @@
 
 import json
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict
 
 NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
 # Codes and dates contain digits but are not amounts or counts.
@@ -28,10 +28,23 @@ RULE_WORDS = re.compile(r"\b(?:RBI|Reserve Bank|PMLA|KYC Directions?|Master Dire
 ALERT_RULES = re.compile(
     r"\b(?:FAN_IN|FAN_OUT|PASS_THROUGH)\b|\b(?:fan[- ]?(?:in|out)|pass[- ]through) rule", re.I
 )
+# Words that tie a claim to the alert itself, so its proof must be about the alert's day.
+ABOUT_ALERT = re.compile(
+    r"\btrigger|\b(?:day|date) of the alert\b|\balert(?:'s|’s)? (?:day|date)\b", re.I
+)
+ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+ONE_DAY = re.compile(r"\b(?:one|a single|the same|that) day\b|\bday of the alert\b", re.I)
+WHOLE_PERIOD = re.compile(r"\b(?:period|overall|ten days|10 days|1\s?[-–]\s?10)\b", re.I)
 # Naming a laundering method is an accusation, so the cited evidence must name it too.
 METHODS = re.compile(r"\b(struc)tur(?:ing|ed)\b|\b(smurf)|\b(layer)(?:ing|ed)\b|\b(mule)s?\b", re.I)
 # "(ACC-002 to ACC-008)" means nothing once the codes are swapped back to real account numbers.
 CODE_RANGE = re.compile(r"\s*\(ACC-\d+ (?:to|through|-|–) ACC-\d+\)")
+
+
+# The LLM likes special hyphens and spaces. With them, 2022-09-01 no longer looks like a date.
+PLAIN = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2212": "-",
+                       "\u00a0": " ", "\u2009": " ", "\u202f": " "})  # fmt: skip
+Text = Annotated[str, AfterValidator(lambda text: text.translate(PLAIN))]
 
 
 class Base(BaseModel):
@@ -39,17 +52,17 @@ class Base(BaseModel):
 
 
 class Finding(Base):
-    claim: str
-    citations: list[str]
+    claim: Text
+    citations: list[Text]
 
 
 class Report(Base):
     recommendation: Literal["CLOSE", "ESCALATE"]
     confidence: Literal["low", "medium", "high"]
-    summary: str
+    summary: Text
     reasons_to_escalate: list[Finding]
     reasons_to_close: list[Finding]
-    missing_information: list[str]
+    missing_information: list[Text]
 
     @property
     def findings(self) -> list[Finding]:
@@ -79,6 +92,39 @@ def _supported(number: float, known: list[float]) -> bool:
     return False
 
 
+def _other_day(finding: Finding, evidence: dict) -> str | None:
+    """Find proof from another day in a claim about the alert."""
+    alert = evidence.get("ALERT-1", {}).get("data", {})
+    if not alert or not ("ALERT-1" in finding.citations or ABOUT_ALERT.search(finding.claim)):
+        return None
+    days = {alert["alert_date"], *alert.get("rule_days", {}).values()}
+    for citation in finding.citations:
+        item = evidence[citation]
+        day = item["data"].get("day")
+        same_account = item["data"].get("account") == alert["account_id"]
+        if item["kind"] == "graph" and same_account and day and day not in days:
+            return f"is about the alert, but {citation} shows {day}, which is another day"
+    return None
+
+
+def _period_total_for_one_day(finding: Finding, evidence: dict) -> str | None:
+    """Find an account's 10-day total that a claim presents as the amount of a single day."""
+    claim = finding.claim
+    one_day = len(set(ISO_DATE.findall(claim))) == 1 or ONE_DAY.search(claim)
+    if not one_day or WHOLE_PERIOD.search(claim):
+        return None
+    cited = {c: evidence[c] for c in finding.citations}
+    rest = [item["data"] for item in cited.values() if item["kind"] != "account"]
+    known = numbers_in(json.dumps(rest, default=str))
+    for citation, item in cited.items():
+        activity = item["data"].get("activity", {})
+        totals = [activity[k] for k in ("sent_usd", "received_usd") if activity.get(k)]
+        for number in numbers_in(claim):
+            if _supported(number, totals) and not _supported(number, known):
+                return f"gives {number:,.2f} for one day, but in {citation} it covers 10 days"
+    return None
+
+
 def check_finding(finding: Finding, evidence: dict) -> str | None:
     """Return what is wrong with a claim, or None when it is supported."""
     if not finding.citations:
@@ -95,6 +141,8 @@ def check_finding(finding: Finding, evidence: dict) -> str | None:
             return "cites an RBI passage for one of our own alert rules, which RBI does not have"
         if not RULE_WORDS.search(finding.claim):
             return "cites an RBI passage but does not say what RBI asks for"
+    if problem := _other_day(finding, evidence) or _period_total_for_one_day(finding, evidence):
+        return problem
     cited = " ".join(json.dumps(evidence[c]["data"], default=str) for c in finding.citations)
     stems = {stem.lower() for match in METHODS.findall(finding.claim) for stem in match if stem}
     if any(stem not in cited.lower() for stem in stems):

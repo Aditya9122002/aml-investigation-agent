@@ -20,16 +20,19 @@ from pathlib import Path
 
 import duckdb
 
+# Simple on purpose, and documented in docs/DATA.md.
+from aml_agent.alert_rules import (
+    FAN_LIMIT,
+    PASS_THROUGH_HIGH,
+    PASS_THROUGH_LOW,
+    PASS_THROUGH_MIN_USD,
+)
+
 RAW = Path("data/raw")
 OUT = Path("data/processed")
 WINDOW_END = "2022-09-11"
 MAX_ACCOUNT_TRANSACTIONS = 300  # leaves out a few giant hub accounts
 BACKGROUND_ACCOUNTS = 4000
-
-# Alert rules. Simple on purpose, and documented in docs/DATA.md.
-FAN_LIMIT = 5  # different counterparties in one day
-PASS_THROUGH_MIN_USD = 10_000
-PASS_THROUGH_LOW, PASS_THROUGH_HIGH = 0.8, 1.2
 
 INDUSTRIES = [
     "Wholesale trade", "Retail", "Construction", "Logistics", "Textiles",
