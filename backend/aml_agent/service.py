@@ -16,7 +16,7 @@ from .agent import build_graph
 from .config import get_settings
 from .llm import LLM, GroqLLM, LLMError
 from .masking import Masker
-from .money_flow import FlowWithFallback, MoneyFlow, Neo4jFlow, PostgresFlow
+from .money_flow import FlowWithFallback, MoneyFlow, Neo4jFlow, PostgresFlow, connect_neo4j
 from .tracing import observe_run
 
 logger = logging.getLogger(__name__)
@@ -48,9 +48,10 @@ def flow_for(conn: psycopg.Connection) -> MoneyFlow:
     if not settings.neo4j_uri:
         return backup
     if _driver is None:
-        _driver = neo4j.GraphDatabase.driver(
+        _driver = connect_neo4j(
             settings.neo4j_uri,
-            auth=(settings.neo4j_user, settings.neo4j_password),
+            settings.neo4j_user,
+            settings.neo4j_password,
             connection_timeout=5,
             max_transaction_retry_time=5,
         )

@@ -17,7 +17,7 @@ from aml_agent.report import (
 )
 from aml_agent.rules_search import TOPICS, search_rules
 from aml_agent.tools import ToolBox, Topic
-from conftest import GOOD_REPORT, HUB
+from conftest import GOOD_REPORT, HUB, acc
 
 from pipelines.load_rules import split_page
 
@@ -58,6 +58,33 @@ def test_transactions_become_evidence(box):
     result = box.run("list_transactions", {"account": "ACC-001", "direction": "in"})
     assert result["matching"] == 1
     assert box.evidence["TXN-0000009"]["data"]["to_account"] == "ACC-001"
+
+
+def test_money_flow_uses_the_day_of_the_alert_not_the_busiest_day(box, admin):
+    """ALERT-0027: 9 accounts on 1 September, but the tool showed 11 on 2 September."""
+    payer = acc(9)
+    moves = [(f"2022-09-{day} 01:00:00", acc(n)) for day, last in ((7, 5), (8, 6))
+             for n in range(1, last + 1)]  # fmt: skip
+    admin.cursor().executemany(
+        "INSERT INTO bank.transactions VALUES"
+        " (%s, %s, %s, %s, 10, 'US Dollar', 10, 'US Dollar', 10, 'ACH')",
+        [(f"TXN-DAY{i:04d}", ts, payer, to) for i, (ts, to) in enumerate(moves)],
+    )
+    try:
+        # The two rules did not fire on the same day, so the alert date is not enough.
+        alert = {"account_id": payer, "alert_date": "2022-09-06", "reason": "test",
+                 "rules": ["FAN_OUT", "PASS_THROUGH"]}  # fmt: skip
+        code = box.alert(alert)["account_id"]
+
+        def ask(**extra):
+            return box.run("ask_money_flow", {"account": code, "question": "fan_out", **extra})
+
+        assert box.flow.ask("fan_out", payer)["day"] == "2022-09-08"
+        assert (ask()["day"], ask()["different_counterparties"]) == ("2022-09-07", 5)
+        assert ask(day="2022-09-08")["different_counterparties"] == 6
+        assert "error" in ask(day="the busiest one")
+    finally:
+        admin.execute("DELETE FROM bank.transactions WHERE txn_id LIKE 'TXN-DAY%'")
 
 
 def test_missing_rules_are_reported_not_invented(box, admin):
@@ -128,6 +155,75 @@ EVIDENCE = {
 def test_claims_need_matching_evidence(claim, citations, ok):
     problem = check_finding(Finding(claim=claim, citations=citations), EVIDENCE)
     assert (problem is None) is ok, problem
+
+
+@pytest.mark.parametrize(
+    "claim, citations, ok",
+    [
+        ("It paid 11 accounts, which triggered the alert.", ["GRAPH-2"], False),
+        ("It paid 11 accounts in one day.", ["ALERT-1", "GRAPH-2"], False),
+        ("Nothing was passed on, on the day of the alert.", ["GRAPH-2"], False),
+        ("It paid 9 accounts, which triggered the alert.", ["ALERT-1", "GRAPH-1"], True),
+        ("On the next day it paid 11 accounts.", ["GRAPH-2"], True),
+        ("Another account paid 11 accounts, after the alert was triggered.", ["GRAPH-3"], True),
+    ],
+)
+def test_claims_about_the_alert_need_proof_from_that_day(claim, citations, ok):
+    def graph(day, count, account="ACC-001"):
+        data = {"account": account, "day": day, "different_counterparties": count}
+        return {"kind": "graph", "data": data}
+
+    evidence = {
+        "ALERT-1": {"kind": "alert", "data": {"account_id": "ACC-001", "alert_date": "2022-09-01",
+                                              "rule_days": {"FAN_OUT": "2022-09-01"}}},
+        "GRAPH-1": graph("2022-09-01", 9),
+        "GRAPH-2": graph("2022-09-02", 11),
+        "GRAPH-3": graph("2022-09-02", 11, "ACC-002"),
+    }  # fmt: skip
+    problem = check_finding(Finding(claim=claim, citations=citations), evidence)
+    assert (problem is None) is ok, problem
+
+
+@pytest.mark.parametrize(
+    "claim, citations, ok",
+    [
+        ("The total sent on 2022-09-01 was $6,043,270.90.", ["ACCOUNT-1", "GRAPH-1"], False),
+        ("It sent $6,043,270.90 in one day.", ["ACCOUNT-1"], False),
+        ("It sent $6,043,270.90 from 2022-09-01 to 2022-09-10.", ["ACCOUNT-1"], True),
+        ("It sent $901,038 on 2022-09-01.", ["ACCOUNT-1", "GRAPH-1"], True),
+        ("It sent $901,038 on 2022-09-01, of $6,043,270.90 overall.",
+         ["ACCOUNT-1", "GRAPH-1"], True),
+    ],
+)  # fmt: skip
+def test_a_ten_day_total_is_not_the_total_of_one_day(claim, citations, ok):
+    activity = {"sent_usd": 6043270.9, "received_usd": 350460.15}
+    evidence = {
+        "ACCOUNT-1": {"kind": "account", "data": {"activity": activity}},
+        "GRAPH-1": {"kind": "graph", "data": {"day": "2022-09-01", "total_usd": 901038.0}},
+    }
+    problem = check_finding(Finding(claim=claim, citations=citations), evidence)
+    assert (problem is None) is ok, problem
+
+
+def test_special_hyphens_and_spaces_do_not_hide_a_date():
+    evidence = {
+        "TXN-0000001": {"kind": "transaction", "data": {"amount_usd": 634441.5}},
+        "ACCOUNT-1": {"kind": "account", "data": {"activity": {"sent_usd": 6043270.9}}},
+    }
+    good = Finding(
+        claim="One payment on 2022\u201109\u201101 was $634,441.50, in 1\u201110\u202fSeptember.",
+        citations=["TXN\u20110000001"],
+    )
+    bad = Finding(claim="It sent $6,043,270.90 on 2022\u201109\u201101.", citations=["ACCOUNT-1"])
+    assert check_finding(good, evidence) is None
+    assert "covers 10 days" in check_finding(bad, evidence)
+
+
+def test_whole_period_answers_say_so(box):
+    for question in ("top_counterparties", "cycle"):
+        result = box.run("ask_money_flow", {"account": "ACC-001", "question": question})
+        assert "1-10 September" in result["period"]
+    assert "period" not in box.run("ask_money_flow", {"account": "ACC-001", "question": "fan_out"})
 
 
 def test_unsupported_report_becomes_a_low_confidence_escalation():

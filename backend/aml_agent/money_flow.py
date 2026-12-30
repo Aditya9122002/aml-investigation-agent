@@ -3,11 +3,16 @@
 Both backends answer the same five fixed questions and return the same shape. Neo4j is the
 main one. PostgreSQL is the fallback, because a free Neo4j database pauses when unused.
 The LLM picks a question by name. It can never send its own SQL or Cypher.
+
+fan_in, fan_out and pass_through describe one day. Without a day they pick the busiest one.
 """
 
 import logging
+import ssl
+from datetime import date
 from typing import Literal, Protocol
 
+import certifi
 import neo4j
 from neo4j.exceptions import DriverError, Neo4jError
 from psycopg import Connection
@@ -25,7 +30,22 @@ CYCLE_LOW, CYCLE_HIGH = 0.7, 1.3
 class MoneyFlow(Protocol):
     name: str
 
-    def ask(self, question: Question, account_id: str) -> dict: ...
+    def ask(self, question: Question, account_id: str, day: date | None = None) -> dict: ...
+
+
+def connect_neo4j(uri: str, user: str, password: str, **options) -> neo4j.Driver:
+    """Connect to Neo4j. An encrypted address (neo4j+s) is always fully checked.
+
+    Aura's certificate comes from an authority that some computers do not know yet. So we also
+    trust Mozilla's list, which the certifi package keeps up to date.
+    """
+    scheme, _, rest = uri.partition("://")
+    if scheme.endswith("+s"):
+        context = ssl.create_default_context()  # checks the certificate and the host name
+        context.load_verify_locations(certifi.where())
+        # The driver takes our list only with the plain scheme. The context keeps it encrypted.
+        uri, options["ssl_context"] = f"{scheme.removesuffix('+s')}://{rest}", context
+    return neo4j.GraphDatabase.driver(uri, auth=(user, password), **options)
 
 
 def _shape_fan(rows: list[dict], total: dict | None) -> dict:
@@ -65,14 +85,15 @@ class PostgresFlow:
         with self.conn.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(query, params).fetchall()
 
-    def ask(self, question: Question, account_id: str) -> dict:
-        return getattr(self, f"_{question}")({"id": account_id, "rows": MAX_ROWS})
+    def ask(self, question: Question, account_id: str, day: date | None = None) -> dict:
+        return getattr(self, f"_{question}")({"id": account_id, "rows": MAX_ROWS, "day": day})
 
     def _fan_in(self, params: dict) -> dict:
         total = self._rows(
             """SELECT ts::date AS day, count(DISTINCT from_account) AS counterparties,
                 count(*) AS transfers, sum(amount_usd) AS total_usd
             FROM bank.transactions WHERE to_account = %(id)s AND from_account <> to_account
+                AND (%(day)s::date IS NULL OR ts::date = %(day)s::date)
             GROUP BY 1 ORDER BY 2 DESC, 4 DESC, 1 LIMIT 1""",
             params,
         )
@@ -91,6 +112,7 @@ class PostgresFlow:
             """SELECT ts::date AS day, count(DISTINCT to_account) AS counterparties,
                 count(*) AS transfers, sum(amount_usd) AS total_usd
             FROM bank.transactions WHERE from_account = %(id)s AND from_account <> to_account
+                AND (%(day)s::date IS NULL OR ts::date = %(day)s::date)
             GROUP BY 1 ORDER BY 2 DESC, 4 DESC, 1 LIMIT 1""",
             params,
         )
@@ -113,6 +135,7 @@ class PostgresFlow:
                 FROM bank.transactions
                 WHERE (to_account = %(id)s OR from_account = %(id)s)
                     AND from_account <> to_account
+                    AND (%(day)s::date IS NULL OR ts::date = %(day)s::date)
                 GROUP BY 1
             )
             SELECT * FROM daily WHERE received_usd > 0 AND sent_usd > 0
@@ -173,7 +196,7 @@ class Neo4jFlow:
 
     FAN = """
         MATCH ARROW
-        WHERE other.id <> $id
+        WHERE other.id <> $id AND ($day IS NULL OR date(t.ts) = $day)
         WITH date(t.ts) AS day, count(DISTINCT other) AS counterparties, count(t) AS transfers,
             sum(t.amount_usd) AS total_usd, collect(t) AS that_day
         ORDER BY counterparties DESC, total_usd DESC, day LIMIT 1
@@ -187,7 +210,7 @@ class Neo4jFlow:
         "fan_out": FAN.replace("ARROW", "(:Account {id: $id})-[t:SENT]->(other:Account)"),
         "pass_through": """
             MATCH (a:Account {id: $id})-[t:SENT]-(other:Account)
-            WHERE other.id <> $id
+            WHERE other.id <> $id AND ($day IS NULL OR date(t.ts) = $day)
             WITH date(t.ts) AS day,
                 sum(CASE WHEN endNode(t) = a THEN t.amount_usd ELSE 0 END) AS received_usd,
                 sum(CASE WHEN startNode(t) = a THEN t.amount_usd ELSE 0 END) AS sent_usd
@@ -226,8 +249,8 @@ class Neo4jFlow:
     def __init__(self, driver: neo4j.Driver):
         self.driver = driver
 
-    def ask(self, question: Question, account_id: str) -> dict:
-        params = {"id": account_id, "rows": MAX_ROWS}
+    def ask(self, question: Question, account_id: str, day: date | None = None) -> dict:
+        params = {"id": account_id, "rows": MAX_ROWS, "day": day}
         # READ access makes Neo4j refuse writes in this session.
         with self.driver.session(default_access_mode=neo4j.READ_ACCESS) as session:
             if question == "cycle":
@@ -262,10 +285,10 @@ class FlowWithFallback:
         self.main, self.backup = main, backup
         self.name = main.name
 
-    def ask(self, question: Question, account_id: str) -> dict:
+    def ask(self, question: Question, account_id: str, day: date | None = None) -> dict:
         try:
-            return self.main.ask(question, account_id)
+            return self.main.ask(question, account_id, day)
         except (Neo4jError, DriverError, OSError) as error:
             logger.warning("Neo4j failed (%s), using PostgreSQL", type(error).__name__)
             self.main, self.name = self.backup, self.backup.name
-            return self.backup.ask(question, account_id)
+            return self.backup.ask(question, account_id, day)

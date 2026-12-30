@@ -9,6 +9,7 @@ import os
 
 import neo4j
 import psycopg
+from aml_agent.money_flow import connect_neo4j
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
@@ -58,11 +59,18 @@ def main() -> None:
     load_dotenv(".env")
     if not os.getenv("NEO4J_URI"):
         raise SystemExit("Put NEO4J_URI, NEO4J_USERNAME and NEO4J_PASSWORD in .env first.")
-    auth = (os.getenv("NEO4J_USERNAME") or "neo4j", os.environ["NEO4J_PASSWORD"])
+    user = os.getenv("NEO4J_USERNAME") or "neo4j"
     with (
-        neo4j.GraphDatabase.driver(os.environ["NEO4J_URI"], auth=auth) as driver,
+        connect_neo4j(os.environ["NEO4J_URI"], user, os.environ["NEO4J_PASSWORD"]) as driver,
         psycopg.connect(os.environ["DATABASE_AGENT_URL"]) as conn,
     ):
+        try:
+            driver.verify_connectivity()
+        except neo4j.exceptions.AuthError:
+            raise SystemExit(
+                "Neo4j refused the login. Copy NEO4J_USERNAME and NEO4J_PASSWORD from the file you"
+                " downloaded. On Aura the username is often the instance ID, not neo4j."
+            ) from None
         load(driver, conn)
 
 
