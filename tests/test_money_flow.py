@@ -43,6 +43,7 @@ def test_pass_through(flow):
 def test_one_day_only_when_a_day_is_given(flow):
     quiet = flow.ask("fan_out", HUB, date(2022, 9, 3))
     assert (quiet["day"], quiet["different_counterparties"]) == ("2022-09-03", 1)
+    assert quiet["found"] is False
     assert flow.ask("pass_through", MULE, date(2022, 9, 6))["found"] is False
 
 
