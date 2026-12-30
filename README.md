@@ -2,6 +2,8 @@
 
 An AI agent that investigates money-laundering alerts, then stops and lets a person decide.
 
+**Live site: [aml-investigation-agent-delta.vercel.app](https://aml-investigation-agent-delta.vercel.app)**. You can read finished investigations without a login. Starting a new one needs an investigator account.
+
 Give it one alert. It reads the customer's transactions, follows the money between accounts, looks up RBI rules, and writes a report that recommends **Close** or **Escalate**. Every claim in the report links to its proof. An investigator approves or rejects it, and every step is logged.
 
 > All data is synthetic. This is a portfolio project, not a bank system.

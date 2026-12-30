@@ -187,7 +187,10 @@ dd { overflow-wrap: anywhere; }
 .start > div { display: grid; gap: 8px; max-width: 62ch; }
 
 .verdict { grid-template-columns: auto minmax(0, 1fr); gap: 24px 56px; align-items: start; }
-.verdict.decided { grid-template-columns: auto minmax(180px, auto) minmax(0, 1fr); }
+/* Both answers side by side, then the agent's summary beside the person's note. */
+.verdict.decided { grid-template-columns: auto minmax(0, 1fr); }
+.verdict.decided .summary { grid-column: 1 / -1; padding-top: 24px; border-top: 1px solid var(--border); }
+.verdict.decided .summary:has(blockquote) { max-width: none; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px 48px; }
 .verdict > div { display: grid; gap: 6px; }
 .verdict h2 { font-size: 1rem; font-weight: 550; font-stretch: 100%; letter-spacing: 0; color: var(--muted); }
 .verdict .outcome { font-size: clamp(2.8rem, 2rem + 2.4vw, 4rem); line-height: 1; letter-spacing: -0.02em; }
@@ -289,7 +292,7 @@ dd { overflow-wrap: anywhere; }
   .case-head { display: grid; gap: 12px; }
   .case-head .pattern svg { width: 48px; height: 30px; }
   .facts { gap: 12px 28px; }
-  .verdict, .verdict.decided, .decision, .start, .limits dl, main.band.login { grid-template-columns: minmax(0, 1fr); }
+  .verdict, .verdict.decided, .verdict.decided .summary:has(blockquote), .decision, .start, .limits dl, main.band.login { grid-template-columns: minmax(0, 1fr); }
   .decision { padding: 24px 18px; }
   .login form { padding: 24px 18px; }
   .start button { justify-self: start; }

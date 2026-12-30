@@ -62,7 +62,8 @@ Start both servers as shown in the README. Investigate one alert before you depl
 
 1. Push the repository to GitHub.
 2. On vercel.com choose **Add New > Project** and import the repository. Leave the root directory as it is. `vercel.json` describes both parts.
-3. Add these environment variables:
+3. In **Settings > Functions**, choose the region closest to your Supabase database (for example Dublin for `eu-west-1`). One investigation asks the database many questions, so distance adds up.
+4. In **Settings > Environment Variables**, add these for **Production** only. Vercel cannot read your `.env`. You can paste all the lines at once into the first **Key** box:
 
 | Variable | Needed |
 | --- | --- |
@@ -73,7 +74,7 @@ Start both servers as shown in the README. Investigate one alert before you depl
 
 Do **not** add `DATABASE_ADMIN_URL`: the website never needs it. Do not add `COOKIE_SECURE` either, so the login cookie stays https-only.
 
-4. Deploy, then open `/api/health`, log in and run one alert.
+5. Deploy, then open `/api/health`, log in and run one alert. If you deployed before adding the settings, use **Redeploy**: new settings only work in a new deployment.
 
 Later pushes to `main` deploy by themselves.
 
